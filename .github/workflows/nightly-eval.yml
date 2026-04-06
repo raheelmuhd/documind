@@ -1,0 +1,61 @@
+name: Nightly Evaluation
+
+on:
+  schedule:
+    - cron: '0 2 * * *'  # Run at 2 AM UTC daily
+  workflow_dispatch:       # Allow manual triggers
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Run unit tests
+        run: pytest tests/ -v
+
+      - name: Run evaluation
+        run: |
+          python cli.py evaluate \
+            --predictions ./sample_output/ \
+            --ground-truth ./eval_data/ \
+            --output ./eval_report.json \
+            --previous ./eval_reports/latest.json
+
+      - name: Check for regressions
+        run: |
+          python -c "
+          import json, sys
+          report = json.load(open('eval_report.json'))
+          if report.get('regressions'):
+              print('REGRESSIONS DETECTED:')
+              for r in report['regressions']:
+                  print(f'  - {r}')
+              sys.exit(1)
+          print(f'All clear. Word accuracy: {report[\"avg_word_accuracy\"]:.4f}')
+          "
+
+      - name: Archive report
+        if: always()
+        run: |
+          mkdir -p eval_reports
+          cp eval_report.json eval_reports/$(date +%Y-%m-%d).json
+          cp eval_report.json eval_reports/latest.json
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-${{ github.run_number }}
+          path: eval_report.json
